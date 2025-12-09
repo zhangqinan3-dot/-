@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>警察抓小偷遊戲</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom CSS for the canvas and overall feel */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8; /* Light blue-gray background */
+        }
+        #game-canvas {
+            border: 4px solid #3b82f6;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            background-color: #f7fafc;
+            display: block; /* Ensure it's treated as a block element */
+        }
+        .container {
+            max-width: 600px;
+        }
+        .game-button {
+            transition: all 0.2s;
+        }
+        .game-button:hover:not(:disabled) {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(59, 130, 246, 0.5);
+        }
+    </style>
+</head>
+<body class="p-4 flex items-center justify-center min-h-screen">
+    <div class="container mx-auto p-6 bg-white rounded-xl shadow-2xl">
+        <h1 class="text-3xl font-extrabold text-gray-900 mb-4 text-center">🚨 警察抓小偷遊戲 (槍戰模式) 💥</h1>
+        <p class="text-sm text-gray-500 mb-6 text-center">
+            使用 <span class="font-mono bg-gray-100 px-1 rounded">W A S D</span> 或 <span class="font-mono bg-gray-100 px-1 rounded">方向鍵</span> 控制警察 (藍色)。
+            **按 <span class="font-mono bg-gray-100 px-1 rounded">空格鍵</span> 射擊還擊。**
+        </p>
+
+        <!-- Game Info Display -->
+        <div class="flex justify-between items-center mb-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
+            <span id="timer" class="text-lg font-semibold text-blue-700">剩餘時間: 20.0s</span>
+            <span id="rescued-count" class="text-lg font-semibold text-yellow-700">人質營救: 0/3</span>
+            
+            <!-- 血量顯示區 -->
+            <div class="flex items-center space-x-4">
+                <div class="flex items-center">
+                    <span class="text-sm font-semibold text-blue-700 mr-2">警察血量:</span>
+                    <div id="police-health-display" class="flex"></div>
+                </div>
+                <div class="flex items-center">
+                    <span class="text-sm font-semibold text-red-700 mr-2">小偷血量:</span>
+                    <div id="thief-health-display" class="flex"></div>
+                </div>
+            </div>
+        </div>
+        <div class="flex justify-center items-center mb-4 p-2 bg-gray-100 rounded-lg">
+            <span id="game-status" class="text-base font-medium text-gray-700">準備好了嗎？點擊「開始遊戲」！</span>
+        </div>
+
+        <!-- Canvas for the Game -->
+        <canvas id="game-canvas" width="600" height="400" class="mx-auto"></canvas>
+
+        <!-- Control Buttons -->
+        <div class="mt-6 flex justify-center">
+            <button id="start-button" class="game-button px-8 py-3 bg-blue-600 text-white font-bold rounded-full text-lg shadow-lg hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-300">
+                開始遊戲
+            </button>
+        </div>
+    </div>
+
+    <!-- Modal for Result Display -->
+    <div id="result-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-sm transform transition-all scale-100" role="dialog" aria-modal="true" aria-labelledby="modal-message">
+            <div class="flex justify-end">
+                <button id="close-modal" class="text-gray-400 hover:text-gray-600 transition-colors">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            <div class="text-center">
+                <p id="modal-message" class="text-2xl font-extrabold mb-5"></p>
+                <div id="modal-content">
+                    <!-- Content (Success/Failure message and code) will be inserted here -->
+                </div>
+                <button id="restart-button" class="mt-6 px-6 py-2 bg-gray-500 text-white font-semibold rounded-full hover:bg-gray-600 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-300">
+                    重新開始
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Constants for game properties (遊戲屬性常數)
+        const CANVAS_WIDTH = 600;
+        const CANVAS_HEIGHT = 400;
+        const POLICE_SIZE = 20;
+        const THIEF_SIZE = 15;
+        const HOSTAGE_SIZE = 12; // 人質大小
+        const HEALING_SIZE = 15; // 急救包大小
+        const PLAYER_SPEED = 5;
+        const INITIAL_TIME = 20;
+        const THIEF_SPEED = 3.5;
+
+        // 警察血量、無敵時間和射擊常數
+        const POLICE_MAX_HEALTH = 3;
+        const POLICE_INVULNERABILITY_TIME = 1000; // 1000 毫秒 = 1 秒 (無敵閃爍時間)
+        const POLICE_SHOOT_COOLDOWN = 0.5; // 警察射擊間隔 (秒)
+
+        // 小偷血量和射擊常數
+        const THIEF_MAX_HEALTH = 3; // 小偷現在有血量
+        const BULLET_SIZE = 5;
+        const BULLET_SPEED = 7; // 子彈速度
+        const THIEF_SHOOT_COOLDOWN = 1.5; // 小偷射擊間隔 (秒)
+
+        // 障礙物定義: x, y 是左上角座標, width 是寬度, height 是高度
+        const OBSTACLES = [
+            { x: 150, y: 120, width: 60, height: 160 },
+            { x: 390, y: 120, width: 60, height: 160 },
+            { x: 80, y: 80, width: 200, height: 25 },
+            { x: 320, y: 300, width: 200, height: 25 },
+            { x: 290, y: 170, width: 20, height: 60 },
+            { x: 80, y: 280, width: 20, height: 60 },
+            { x: 50, y: 320, width: 80, height: 20 }
+        ];
+
+        // 人質初始位置 (x, y)
+        const INITIAL_HOSTAGES = [
+            { x: 100, y: 100, rescued: false },
+            { x: 300, y: 70, rescued: false },
+            { x: 500, y: 300, rescued: false }
+        ];
+
+        // 小偷初始位置 (x, y)
+        const INITIAL_THIEVES = [
+            // 新增 health 屬性
+            { x: CANVAS_WIDTH - 50, y: CANVAS_HEIGHT / 2, speed: THIEF_SPEED, angle: 0, cooldownTimer: 0, health: THIEF_MAX_HEALTH } 
+        ];
+
+        // 急救包初始狀態 (單一物件)
+        const INITIAL_HEALING_PACK = {
+            x: 450, 
+            y: 350, 
+            size: HEALING_SIZE, 
+            available: true, 
+            respawnTime: 10, // 10 秒後刷新
+            timer: 0 
+        };
+
+        // Game State Variables (遊戲狀態變數)
+        let police = { x: 50, y: CANVAS_HEIGHT / 2, dx: 0, dy: 0 };
+        let thieves = []; 
+        let hostages = []; 
+        let healingPack = {}; 
+        let bullets = []; // 追蹤所有子彈 (有 type: 'thief' 或 'police')
+        let gameStatus = 'ready'; 
+        let timeLeft = INITIAL_TIME;
+        let animationFrameId = null;
+        let lastTime = 0;
+        let timerInterval = null;
+
+        // 血量和冷卻時間狀態
+        let policeHealth = POLICE_MAX_HEALTH;
+        let invulnerabilityTimer = 0; 
+        let policeShootCooldownTimer = 0; // 警察射擊冷卻計時器
+
+        /**
+         * @function updateHealthDisplay
+         * 更新血量指標在 UI 上 (通用)。
+         * @param {string} elementId - 要更新的 HTML 元素 ID。
+         * @param {number} currentHealth - 當前血量。
+         * @param {number} maxHealth - 最大血量。
+         * @param {string} icon - 使用的圖示 (e.g., '❤️', '💀')。
+         */
+        function updateHealthDisplay(elementId, currentHealth, maxHealth, icon) {
+            const healthElement = document.getElementById(elementId);
+            if (!healthElement) return;
+            
+            let icons = '';
+            for (let i = 0; i < maxHealth; i++) {
+                icons += `<span class="text-xl mx-0.5">${i < currentHealth ? icon : '🤍'}</span>`;
+            }
+            healthElement.innerHTML = icons;
+        }
+
+        /**
+         * @function initializeGame
+         * 重置遊戲狀態和 UI 元素以開始新遊戲。
+         */
+        function initializeGame() {
+            // 重置位置
+            police = { x: 50, y: CANVAS_HEIGHT / 2, dx: 0, dy: 0 };
+            
+            // 初始化小偷 (每個小偷賦予隨機起始角度並重置射擊狀態和血量)
+            thieves = INITIAL_THIEVES.map(t => ({ 
+                ...t, 
+                angle: Math.random() * 2 * Math.PI,
+                cooldownTimer: 0,
+                health: THIEF_MAX_HEALTH // 重置小偷血量
+            }));
+            
+            // 複製初始人質和急救包狀態
+            hostages = INITIAL_HOSTAGES.map(h => ({ ...h }));
+            healingPack = { ...INITIAL_HEALING_PACK };
+            
+            // 重置子彈和冷卻時間
+            bullets = [];
+            policeShootCooldownTimer = 0;
+            
+            // 重置血量和無敵時間
+            policeHealth = POLICE_MAX_HEALTH;
+            invulnerabilityTimer = 0;
+
+            gameStatus = 'ready';
+            timeLeft = INITIAL_TIME;
+
+            // 重置 UI
+            document.getElementById('game-status').textContent = '準備好了嗎？點擊「開始遊戲」！';
+            document.getElementById('timer').textContent = `剩餘時間: ${timeLeft.toFixed(1)}s`;
+            document.getElementById('rescued-count').textContent = `人質營救: 0/${INITIAL_HOSTAGES.length}`;
+            
+            // 更新血量顯示
+            updateHealthDisplay('police-health-display', policeHealth, POLICE_MAX_HEALTH, '❤️');
+            updateHealthDisplay('thief-health-display', thieves[0].health, THIEF_MAX_HEALTH, '💀');
+
+            document.getElementById('start-button').classList.remove('opacity-50', 'cursor-not-allowed');
+            document.getElementById('start-button').disabled = false;
+            
+            draw();
+        }
+
+        /**
+         * @function draw
+         * 在畫布上繪製所有遊戲元素。
+         */
+        function draw() {
+            const canvas = document.getElementById('game-canvas');
+            if (!canvas) return; 
+            const ctx = canvas.getContext('2d');
+
+            // 1. 清除畫布並繪製「場地」
+            ctx.fillStyle = '#C8E6C9'; 
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            // 2. 繪製主要的「道路」或可玩區域
+            ctx.fillStyle = '#78909C';
+            ctx.fillRect(50, 50, CANVAS_WIDTH - 100, CANVAS_HEIGHT - 100);
+            
+            // 繪製中央分隔線
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(CANVAS_WIDTH / 2, 50);
+            ctx.lineTo(CANVAS_WIDTH / 2, CANVAS_HEIGHT - 50);
+            ctx.stroke();
+            ctx.setLineDash([]); 
+
+            // 3. 繪製障礙物 (建築物)
+            ctx.fillStyle = '#4A5568'; 
+            OBSTACLES.forEach(obs => {
+                ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+                ctx.fillStyle = '#2D3748';
+                ctx.fillRect(obs.x + 5, obs.y + 5, obs.width - 10, obs.height - 10);
+                ctx.fillStyle = '#4A5568';
+            });
+
+            // 4. 繪製急救包
+            if (healingPack.available) {
+                const h = healingPack;
+                ctx.fillStyle = '#10B981'; 
+                ctx.beginPath();
+                ctx.arc(h.x, h.y, h.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = 'white';
+                ctx.font = '14px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('+', h.x, h.y + 5);
+            } else if (gameStatus === 'playing') {
+                // 顯示刷新倒數計時
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${healingPack.timer.toFixed(1)}s`, healingPack.x, healingPack.y + 5);
+            }
+
+
+            // 5. 繪製人質
+            hostages.forEach(h => {
+                if (!h.rescued) {
+                    ctx.fillStyle = '#FBBF24'; 
+                    ctx.beginPath();
+                    ctx.arc(h.x, h.y, HOSTAGE_SIZE, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = 'black';
+                    ctx.font = '10px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('質', h.x, h.y + 3);
+                }
+            });
+
+            // 6. 繪製警察 (玩家)
+            let drawPolice = true;
+            if (invulnerabilityTimer > 0) {
+                // 閃爍效果
+                if (Math.floor(performance.now() / 100) % 2 === 0) {
+                    drawPolice = false;
+                }
+            }
+
+            if (drawPolice) {
+                ctx.fillStyle = '#3B82F6'; 
+                ctx.beginPath();
+                ctx.arc(police.x, police.y, POLICE_SIZE, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            
+            // 警察文字 ('警') 始終可見
+            ctx.fillStyle = 'white';
+            ctx.font = '14px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('警', police.x, police.y + 5);
+
+            // 7. 繪製小偷
+            thieves.forEach((thief, index) => {
+                // 只有小偷有血量時才繪製
+                if (thief.health > 0) {
+                    ctx.fillStyle = '#EF4444'; 
+                    ctx.beginPath();
+                    ctx.rect(thief.x - THIEF_SIZE / 2, thief.y - THIEF_SIZE / 2, THIEF_SIZE, THIEF_SIZE);
+                    ctx.fill();
+                    ctx.fillStyle = 'white';
+                    ctx.font = '12px Arial';
+                    ctx.textAlign = 'center';
+                    // 顯示槍枝圖示或文字
+                    ctx.fillText('🔫', thief.x, thief.y + 4); 
+                }
+            });
+            
+            // 8. 繪製子彈
+            bullets.forEach(b => {
+                // 根據子彈類型設定顏色
+                ctx.fillStyle = b.type === 'thief' ? '#111827' : '#059669'; // 小偷: 黑, 警察: 綠
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, BULLET_SIZE, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+
+            // 9. 繪製外部邊界線
+            ctx.strokeStyle = '#2563EB'; 
+            ctx.lineWidth = 5;
+            ctx.strokeRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+        }
+        
+        /**
+         * @function policeShoot
+         * 處理警察的射擊邏輯。
+         */
+        function policeShoot() {
+            if (policeShootCooldownTimer > 0 || gameStatus !== 'playing') {
+                return;
+            }
+
+            // 找出最接近的小偷
+            let closestThief = null;
+            let minDistance = Infinity;
+
+            thieves.forEach(thief => {
+                if (thief.health > 0) {
+                    const dx = thief.x - police.x;
+                    const dy = thief.y - police.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                        closestThief = thief;
+                    }
+                }
+            });
+
+            if (closestThief) {
+                // 警察子彈向最接近的小偷發射 (自動瞄準)
+                const dx = closestThief.x - police.x;
+                const dy = closestThief.y - police.y;
+                const angle = Math.atan2(dy, dx);
+
+                const vx = BULLET_SPEED * Math.cos(angle);
+                const vy = BULLET_SPEED * Math.sin(angle);
+
+                // 創建新子彈 (從小偷中心稍微偏移一點)
+                bullets.push({
+                    x: police.x + Math.cos(angle) * POLICE_SIZE,
+                    y: police.y + Math.sin(angle) * POLICE_SIZE,
+                    vx: vx,
+                    vy: vy,
+                    size: BULLET_SIZE,
+                    type: 'police' // 標記為警察子彈
+                });
+
+                // 重置冷卻時間
+                policeShootCooldownTimer = POLICE_SHOOT_COOLDOWN;
+                document.getElementById('game-status').textContent = '遊戲進行中... 警察還擊！';
+            }
+        }
+
+
+        /**
+         * @function thiefShoot
+         * 處理小偷的射擊邏輯。
+         * @param {object} thief - 射擊的小偷物件。
+         * @param {number} deltaTime - 自上一幀經過的時間 (以秒為單位)。
+         */
+        function thiefShoot(thief, deltaTime) {
+            if (thief.cooldownTimer > 0) {
+                thief.cooldownTimer -= deltaTime;
+                if (thief.cooldownTimer <= 0) {
+                    thief.cooldownTimer = 0;
+                }
+                return;
+            }
+
+            // 只有警察在射程內 (例如 300 像素) 且小偷活著才射擊
+            const dx = police.x - thief.x;
+            const dy = police.y - thief.y;
+            const distanceToPolice = Math.sqrt(dx * dx + dy * dy);
+            
+            if (distanceToPolice < 300 && thief.health > 0) { 
+                const angle = Math.atan2(dy, dx);
+
+                const vx = BULLET_SPEED * Math.cos(angle);
+                const vy = BULLET_SPEED * Math.sin(angle);
+
+                bullets.push({
+                    x: thief.x + Math.cos(angle) * THIEF_SIZE,
+                    y: thief.y + Math.sin(angle) * THIEF_SIZE,
+                    vx: vx,
+                    vy: vy,
+                    size: BULLET_SIZE,
+                    type: 'thief' // 標記為小偷子彈
+                });
+
+                thief.cooldownTimer = THIEF_SHOOT_COOLDOWN;
+                document.getElementById('game-status').textContent = '遊戲進行中... 小心！小偷開槍了！';
+            }
+        }
+
+        /**
+         * @function checkPoliceObstacleCollision
+         * 檢查警察是否與任何障礙物碰撞。
+         */
+        function checkPoliceObstacleCollision() {
+            OBSTACLES.forEach(obs => {
+                if (police.x + POLICE_SIZE > obs.x && 
+                    police.x - POLICE_SIZE < obs.x + obs.width && 
+                    police.y + POLICE_SIZE > obs.y && 
+                    police.y - POLICE_SIZE < obs.y + obs.height) 
+                {
+                    // 碰撞發生，將警察移回前一位置並停止移動
+                    police.x -= police.dx * PLAYER_SPEED;
+                    police.y -= police.dy * PLAYER_SPEED;
+                    police.dx = 0;
+                    police.dy = 0;
+                }
+            });
+        }
+
+        /**
+         * @function checkHostageInteractions
+         * 檢查警察與人質以及小偷與人質的互動。
+         * @returns {boolean} True if a game-ending event (hostage fail) occurred.
+         */
+        function checkHostageInteractions() {
+            let rescuedCount = 0;
+            let hostageFail = false;
+
+            hostages.forEach(h => {
+                if (!h.rescued) {
+                    const dxP = police.x - h.x;
+                    const dyP = police.y - h.y;
+                    const distanceP = Math.sqrt(dxP * dxP + dyP * dyP);
+                    
+                    // 1. 警察營救檢查
+                    if (distanceP < POLICE_SIZE + HOSTAGE_SIZE / 2) {
+                        h.rescued = true;
+                    }
+
+                    // 2. 小偷捕獲檢查 (遊戲結束條件) - 檢查所有活著的小偷
+                    thieves.forEach(thief => {
+                        if (thief.health > 0) {
+                            const dxT = thief.x - h.x;
+                            const dyT = thief.y - h.y;
+                            const distanceT = Math.sqrt(dxT * dxT + dyT * dyT);
+
+                            if (distanceT < THIEF_SIZE / 2 + HOSTAGE_SIZE / 2) {
+                                hostageFail = true;
+                            }
+                        }
+                    });
+                }
+                if (h.rescued) {
+                    rescuedCount++;
+                }
+            });
+            
+            // 更新 UI 計數
+            document.getElementById('rescued-count').textContent = `人質營救: ${rescuedCount}/${INITIAL_HOSTAGES.length}`;
+
+            if (hostageFail) {
+                endGame('hostage_fail');
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * @function checkHealingPackInteraction
+         * 檢查警察是否拾取急救包。
+         */
+        function checkHealingPackInteraction() {
+            if (healingPack.available) {
+                const dxH = police.x - healingPack.x;
+                const dyH = police.y - healingPack.y;
+                const distanceH = Math.sqrt(dxH * dxH + dyH * dyH);
+                const requiredDistanceH = POLICE_SIZE + healingPack.size / 2;
+
+                if (distanceH < requiredDistanceH) {
+                    if (policeHealth < POLICE_MAX_HEALTH) {
+                        policeHealth = Math.min(policeHealth + 1, POLICE_MAX_HEALTH);
+                        updateHealthDisplay('police-health-display', policeHealth, POLICE_MAX_HEALTH, '❤️');
+                        document.getElementById('game-status').textContent = '遊戲進行中... 拾取急救包，血量+1！';
+                    } else {
+                         document.getElementById('game-status').textContent = '遊戲進行中... 血量已滿，無需急救包。';
+                    }
+                    healingPack.available = false;
+                    healingPack.timer = healingPack.respawnTime;
+                }
+            }
+        }
+
+        /**
+         * @function checkBulletCollision
+         * 檢查子彈是否擊中目標或障礙物。
+         * @returns {boolean} True if the game ended due to thief being defeated.
+         */
+        function checkBulletCollision() {
+            const activeThief = thieves[0]; // 假設只有一個小偷
+
+            bullets = bullets.filter(bullet => {
+                // 1. 檢查是否超出邊界或撞到障礙物
+                const isOutOfBounds = bullet.x < 0 || bullet.x > CANVAS_WIDTH || 
+                                      bullet.y < 0 || bullet.y > CANVAS_HEIGHT;
+
+                let hitObstacle = false;
+                OBSTACLES.forEach(obs => {
+                    if (bullet.x > obs.x && bullet.x < obs.x + obs.width &&
+                        bullet.y > obs.y && bullet.y < obs.y + obs.height) {
+                        hitObstacle = true;
+                    }
+                });
+
+                if (isOutOfBounds || hitObstacle) {
+                    return false; // 銷毀子彈
+                }
+
+                // 2. 檢查子彈類型和碰撞目標
+                if (bullet.type === 'thief') {
+                    // 檢查是否擊中警察
+                    const dxP = police.x - bullet.x;
+                    const dyP = police.y - bullet.y;
+                    const distanceP = Math.sqrt(dxP * dxP + dyP * dyP);
+                    const requiredDistanceP = POLICE_SIZE + bullet.size; 
+
+                    if (distanceP < requiredDistanceP) {
+                        if (invulnerabilityTimer <= 0) {
+                            policeHealth--;
+                            updateHealthDisplay('police-health-display', policeHealth, POLICE_MAX_HEALTH, '❤️');
+
+                            if (policeHealth <= 0) {
+                                endGame('health_fail');
+                                return false; // 銷毀子彈，且遊戲結束
+                            }
+
+                            invulnerabilityTimer = POLICE_INVULNERABILITY_TIME;
+                            document.getElementById('game-status').textContent = '遊戲進行中... 被子彈擊中！血量-1！';
+                        }
+                        return false; // 子彈擊中後總是銷毀
+                    }
+                } else if (bullet.type === 'police' && activeThief.health > 0) {
+                    // 檢查是否擊中小偷
+                    const dxT = activeThief.x - bullet.x;
+                    const dyT = activeThief.y - bullet.y;
+                    const distanceT = Math.sqrt(dxT * dxT + dyT * dyT);
+                    const requiredDistanceT = THIEF_SIZE / 2 + bullet.size;
+
+                    if (distanceT < requiredDistanceT) {
+                        activeThief.health--;
+                        updateHealthDisplay('thief-health-display', activeThief.health, THIEF_MAX_HEALTH, '💀');
+                        
+                        document.getElementById('game-status').textContent = `遊戲進行中... 小偷受到傷害！剩餘 ${activeThief.health} 血量。`;
+
+                        if (activeThief.health <= 0) {
+                            endGame('shot_won'); // 新增的勝利條件
+                            return false; // 銷毀子彈，且遊戲結束
+                        }
+                        return false; // 子彈擊中後總是銷毀
+                    }
+                }
+
+                return true; // 保留子彈
+            });
+
+            return activeThief.health <= 0;
+        }
+
+
+        /**
+         * @function update
+         * 更新遊戲元素位置並檢查碰撞/勝利/失敗條件。
+         * @param {number} deltaTime - 自上一幀經過的時間 (以秒為單位)。
+         */
+        function update(deltaTime) {
+            if (gameStatus !== 'playing') return;
+
+            // 1. 更新計時器
+            if (invulnerabilityTimer > 0) {
+                invulnerabilityTimer -= deltaTime * 1000;
+                if (invulnerabilityTimer < 0) invulnerabilityTimer = 0;
+            }
+            if (policeShootCooldownTimer > 0) {
+                policeShootCooldownTimer -= deltaTime;
+                if (policeShootCooldownTimer < 0) policeShootCooldownTimer = 0;
+            }
+            if (!healingPack.available) {
+                healingPack.timer -= deltaTime;
+                if (healingPack.timer <= 0) {
+                    healingPack.available = true;
+                    healingPack.timer = 0;
+                    document.getElementById('game-status').textContent = '遊戲進行中... 急救包已刷新！';
+                }
+            }
+
+
+            // 2. 更新警察位置
+            police.x += police.dx * PLAYER_SPEED;
+            police.y += police.dy * PLAYER_SPEED;
+
+            const minX = 50 + POLICE_SIZE / 2;
+            const maxX = CANVAS_WIDTH - 50 - POLICE_SIZE / 2;
+            const minY = 50 + POLICE_SIZE / 2;
+            const maxY = CANVAS_HEIGHT - 50 - POLICE_SIZE / 2;
+
+            police.x = Math.max(minX, Math.min(police.x, maxX));
+            police.y = Math.max(minY, Math.min(police.y, maxY));
+
+            checkPoliceObstacleCollision();
+
+
+            // 3. 更新小偷位置和射擊
+            thieves.forEach((thief) => {
+                if (thief.health > 0) { // 只有活著的小偷才會移動和射擊
+                    thiefShoot(thief, deltaTime); 
+                    
+                    if (Math.random() < 0.05) { 
+                        thief.angle += (Math.random() - 0.5) * 0.5; 
+                    }
+
+                    thief.x += thief.speed * Math.cos(thief.angle);
+                    thief.y += thief.speed * Math.sin(thief.angle);
+
+                    // 邊界檢查 (與之前相同)
+                    const thiefPadding = THIEF_SIZE / 2 + 50;
+                    const thiefMinX = thiefPadding;
+                    const thiefMaxX = CANVAS_WIDTH - thiefPadding;
+                    const thiefMinY = thiefPadding;
+                    const thiefMaxY = CANVAS_HEIGHT - thiefPadding;
+
+                    if (thief.x < thiefMinX || thief.x > thiefMaxX) {
+                        thief.angle = Math.PI - thief.angle; 
+                        thief.x = Math.max(thiefMinX, Math.min(thief.x, thiefMaxX));
+                    }
+                    if (thief.y < thiefMinY || thief.y > thiefMaxY) {
+                        thief.angle = -thief.angle; 
+                        thief.y = Math.max(thiefMinY, Math.min(thief.y, thiefMaxY));
+                    }
+
+                    // 障礙物碰撞檢查 (與之前相同)
+                    OBSTACLES.forEach(obs => {
+                        if (thief.x + THIEF_SIZE / 2 > obs.x && 
+                            thief.x - THIEF_SIZE / 2 < obs.x + obs.width && 
+                            thief.y + THIEF_SIZE / 2 > obs.y && 
+                            thief.y - THIEF_SIZE / 2 < obs.y + obs.height) 
+                        {
+                            thief.angle += Math.PI / 2 * (Math.random() > 0.5 ? 1 : -1);
+                            thief.x -= thief.speed * Math.cos(thief.angle) * deltaTime * 10;
+                            thief.y -= thief.speed * Math.sin(thief.angle) * deltaTime * 10;
+                        }
+                    });
+                }
+            });
+            
+            // 4. 檢查急救包互動
+            checkHealingPackInteraction();
+            
+            // 5. 檢查人質互動
+            if (checkHostageInteractions()) {
+                return; 
+            }
+            
+            // 6. 更新子彈位置和碰撞檢查 (可能導致 win/lose)
+            bullets.forEach(bullet => {
+                bullet.x += bullet.vx;
+                bullet.y += bullet.vy;
+            });
+
+            if (checkBulletCollision()) {
+                return; // 遊戲已結束 (小偷被射殺)
+            }
+
+
+            // 7. 檢查警察-小偷碰撞 (勝利檢查 - 逮捕)
+            const activeThief = thieves[0]; 
+            if (activeThief.health > 0) { // 只有活著的小偷才能被逮捕
+                const dx = police.x - activeThief.x;
+                const dy = police.y - activeThief.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                const requiredDistance = POLICE_SIZE + THIEF_SIZE / 2; 
+
+                if (distance < requiredDistance) {
+                    endGame('caught_won'); // 逮捕勝利條件
+                    return;
+                }
+            }
+        }
+
+        /**
+         * @function loop
+         * 主要的遊戲動畫循環，使用 requestAnimationFrame。
+         * @param {number} currentTime - requestAnimationFrame 提供的當前時間。
+         */
+        function loop(currentTime) {
+            if (gameStatus !== 'playing') return;
+
+            // 計算 delta time
+            const deltaTime = (currentTime - lastTime) / 1000;
+            lastTime = currentTime;
+
+            update(deltaTime);
+            draw();
+
+            animationFrameId = requestAnimationFrame(loop);
+        }
+
+        /**
+         * @function startTimer
+         * 設置倒數計時器間隔。
+         */
+        function startTimer() {
+            const timerElement = document.getElementById('timer');
+
+            if (timerInterval) clearInterval(timerInterval);
+
+            timerInterval = setInterval(() => {
+                if (gameStatus !== 'playing') {
+                    clearInterval(timerInterval);
+                    return;
+                }
+
+                timeLeft -= 0.1;
+                timerElement.textContent = `剩餘時間: ${timeLeft.toFixed(1)}s`;
+
+                // 檢查失敗條件 (時間到)
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    endGame('lost');
+                }
+            }, 100); 
+        }
+
+        /**
+         * @function startGame
+         * 按下開始按鈕時啟動遊戲。
+         */
+        function startGame() {
+            if (gameStatus === 'playing') return;
+
+            initializeGame();
+
+            gameStatus = 'playing';
+            document.getElementById('game-status').textContent = '遊戲進行中... 抓到小偷並保護人質！';
+            document.getElementById('start-button').classList.add('opacity-50', 'cursor-not-allowed');
+            document.getElementById('start-button').disabled = true;
+
+            lastTime = performance.now();
+            animationFrameId = requestAnimationFrame(loop);
+            startTimer();
+        }
+
+        /**
+         * @function endGame
+         * 停止遊戲並顯示結果彈出視窗。
+         * @param {'caught_won'|'shot_won'|'lost'|'hostage_fail'|'health_fail'} status - 遊戲的結果。
+         */
+        function endGame(status) {
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            if (timerInterval) clearInterval(timerInterval);
+
+            gameStatus = status;
+            document.getElementById('start-button').classList.remove('opacity-50', 'cursor-not-allowed');
+            document.getElementById('start-button').disabled = false;
+
+            const statusElement = document.getElementById('game-status');
+            const modalMessage = document.getElementById('modal-message');
+            const modalContent = document.getElementById('modal-content');
+            const rescuedCount = hostages.filter(h => h.rescued).length;
+            const totalHostages = INITIAL_HOSTAGES.length;
+
+            let resultText = '';
+            let isWin = false;
+
+            if (status === 'caught_won') {
+                isWin = true;
+                statusElement.textContent = `🎉 抓到了！成功營救 ${rescuedCount}/${totalHostages} 人質！`;
+                modalMessage.textContent = '恭喜您成功逮捕小偷！';
+                resultText = `
+                    <p class="mb-2 text-gray-700">您成功營救了 ${rescuedCount} 位人質！</p>
+                    <p class="mb-4">您是在近距離將小偷**逮捕**歸案！</p>
+                `;
+            } else if (status === 'shot_won') {
+                isWin = true;
+                statusElement.textContent = `💥 小偷被擊倒！成功營救 ${rescuedCount}/${totalHostages} 人質！`;
+                modalMessage.textContent = '恭喜您成功擊倒小偷！';
+                resultText = `
+                    <p class="mb-2 text-gray-700">您成功營救了 ${rescuedCount} 位人質！</p>
+                    <p class="mb-4">您是在遠距離將小偷**射擊**制伏！</p>
+                `;
+            } else if (status === 'lost') {
+                statusElement.textContent = '😢 時間到了，小偷逃走了...';
+                modalMessage.textContent = '很遺憾，時間已到。';
+                resultText = '<p class="mb-4 text-gray-700">再加油！小偷的速度比你想像中快！</p>';
+            } else if (status === 'hostage_fail') {
+                statusElement.textContent = '🚨 警報！人質被小偷抓住了！';
+                modalMessage.textContent = '任務失敗！人質被抓！';
+                resultText = '<p class="mb-4 text-gray-700">您必須在抓到小偷前保護所有未營救的人質。</p>';
+            } else if (status === 'health_fail') { 
+                statusElement.textContent = '💀 警察血量耗盡，任務失敗！';
+                modalMessage.textContent = '任務失敗！警察受傷過重！';
+                resultText = '<p class="mb-4 text-gray-700">您被子彈擊中太多次了！請注意走位！</p>';
+            }
+            
+            // 統一處理模態框內容
+            modalContent.innerHTML = `
+                <p class="text-xl font-bold ${isWin ? 'text-green-600' : 'text-red-600'} mb-4">通關${isWin ? '成功' : '失敗'}！</p>
+                ${resultText}
+                ${isWin ? `
+                    <p class="mb-4">您的專屬折扣碼：</p>
+                    <div class="p-3 bg-yellow-100 border border-yellow-300 rounded-lg text-center text-xl font-mono text-yellow-800 tracking-wider select-all font-semibold">
+                        GUNFIGHT_HERO_2025
+                    </div>
+                    <p class="mt-4 text-sm text-gray-600">請複製折扣碼並在結帳時使用！</p>
+                ` : '<p class="text-sm text-gray-500">點擊「重新開始」再次挑戰。</p>'}
+            `;
+
+            document.getElementById('result-modal').classList.remove('hidden');
+        }
+
+        /**
+         * @function closeModal
+         * 隱藏結果彈出視窗並準備開始新遊戲。
+         */
+        function closeModal() {
+            document.getElementById('result-modal').classList.add('hidden');
+            initializeGame();
+        }
+
+        /**
+         * @function handleKeyDown
+         * 處理鍵盤輸入以控制警察移動和射擊。
+         * @param {KeyboardEvent} e - 鍵盤事件。
+         */
+        function handleKeyDown(e) {
+            if (gameStatus !== 'playing') return;
+
+            switch (e.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                    police.dy = -1;
+                    police.dx = 0; // 確保單一方向移動
+                    e.preventDefault(); 
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    police.dy = 1;
+                    police.dx = 0; 
+                    e.preventDefault(); 
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    police.dx = -1;
+                    police.dy = 0; 
+                    e.preventDefault(); 
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    police.dx = 1;
+                    police.dy = 0; 
+                    e.preventDefault(); 
+                    break;
+                case ' ': // Spacebar for shooting
+                    policeShoot();
+                    e.preventDefault(); 
+                    break;
+                default:
+                    // 如果沒有按下移動鍵，保持上次的方向，以便在鬆開鍵盤時能夠停止
+                    return;
+            }
+        }
+        
+        // 處理鍵盤抬起事件，用於停止移動
+        function handleKeyUp(e) {
+            switch (e.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    police.dy = 0;
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    police.dx = 0;
+                    break;
+            }
+        }
+
+        /**
+         * @function setupEventListeners
+         * 附加所有必要的事件監聽器。
+         */
+        function setupEventListeners() {
+            window.addEventListener('keydown', handleKeyDown);
+            window.addEventListener('keyup', handleKeyUp);
+            document.getElementById('start-button').addEventListener('click', startGame);
+            document.getElementById('close-modal').addEventListener('click', closeModal);
+            document.getElementById('restart-button').addEventListener('click', closeModal);
+            
+            // 允許點擊彈出視窗內容外部來關閉它
+            document.getElementById('result-modal').addEventListener('click', function(e) {
+                if (e.target === this) closeModal();
+            });
+        }
+
+        // 窗口載入時啟動所有內容
+        window.onload = function() {
+            const canvas = document.getElementById('game-canvas');
+            if(canvas) {
+                canvas.width = CANVAS_WIDTH;
+                canvas.height = CANVAS_HEIGHT;
+            }
+
+            initializeGame();
+            setupEventListeners();
+        };
+    </script>
+</body>
+</html>
